@@ -1,0 +1,750 @@
+import os
+import random
+import sys
+import pygame
+
+# ==============================
+# 1. Basic game setup — constants and configuration
+# This section defines screen size, frame rate, colors, and
+# game configuration such as difficulty presets and skin choices.
+# ==============================
+
+# Game screen size
+WIDTH = 800
+HEIGHT = 600
+FPS = 60
+
+# Colors used for the game
+WHITE = (255, 255, 255)
+BLACK = (0, 0, 0)
+GREEN = (0, 255, 0)
+RED = (255, 0, 0)
+BLUE = (0, 0, 255)
+YELLOW = (255, 255, 0)
+
+# Difficulty settings for the game
+DIFFICULTY_SETTINGS = [
+    {"name": "Easy", "alien_speed": 0.8, "enemy_fire_interval": 80, "enemy_bullet_speed": 4, "player_speed": 7, "extra_hp": 0},
+    {"name": "Normal", "alien_speed": 1.0, "enemy_fire_interval": 60, "enemy_bullet_speed": 6, "player_speed": 6, "extra_hp": 0},
+    {"name": "Hard", "alien_speed": 1.3, "enemy_fire_interval": 45, "enemy_bullet_speed": 8, "player_speed": 5, "extra_hp": 1},
+    {"name": "Hardcore", "alien_speed": 1.6, "enemy_fire_interval": 30, "enemy_bullet_speed": 10, "player_speed": 4, "extra_hp": 2},
+]
+
+# Skin choices shown on the home screen
+SKINS = [
+    {
+        "name": "Kid",
+        "player_image": "kid.png",
+        # Kid skin uses only these preview images on the home screen
+        "preview_images": ["kid 2.png", "kid.png"],
+    },
+    {
+        "name": "Granny",
+        "player_image": "granny.png",
+        "preview_images": ["home.png", "granny.png"],
+    },
+]
+
+MODE_OPTIONS = [
+    {"name": "1 Player", "two_player": False},
+    {"name": "2 Players", "two_player": True},
+]
+
+HIGHSCORE_FILE = os.path.join(os.path.dirname(__file__), "high_scores.txt")
+
+
+# ==============================
+# 2. Helper functions and UI helpers
+# This section contains small utility functions: loading and saving
+# high scores, image loading, basic UI widgets (text panels), and
+# skin lookup helpers used by the menu and gameplay.
+# ==============================
+
+# Load the saved high scores from disk
+# --- High score persistence -------------------------------------------------
+def load_high_scores():
+    if not os.path.exists(HIGHSCORE_FILE):
+        return []
+    try:
+        with open(HIGHSCORE_FILE, "r", encoding="utf-8") as file:
+            scores = [int(line.strip()) for line in file if line.strip()]
+        return sorted(scores, reverse=True)[:3]
+    except Exception:
+        return []
+
+
+# Save the current top 3 scores to disk
+# Save the current top scores to disk
+def save_high_scores(scores):
+    with open(HIGHSCORE_FILE, "w", encoding="utf-8") as file:
+        for score in scores:
+            file.write(f"{score}\n")
+
+
+# Add a new score to the leaderboard and keep only the top 3
+# Update the leaderboard in memory and persist to disk
+def update_high_scores(scores, new_score):
+    updated = sorted(scores + [new_score], reverse=True)[:3]
+    save_high_scores(updated)
+    return updated
+
+
+# Draw a simple leaderboard panel
+# UI: draw a simple leaderboard panel showing the top scores
+def draw_high_score_board(screen, font, scores, x, y, width=240, height=120):
+    panel = pygame.Rect(x, y, width, height)
+    pygame.draw.rect(screen, (30, 30, 30), panel)
+    pygame.draw.rect(screen, WHITE, panel, 2)
+    draw_text_panel(screen, "Top 3 Scores", font, x + 16, y + 10, color=YELLOW, bg_color=(40, 40, 40))
+
+    if not scores:
+        draw_text_panel(screen, "No scores yet", font, x + 16, y + 42, color=WHITE)
+        return
+
+    for idx, score in enumerate(scores, start=1):
+        color = YELLOW if idx == 1 else WHITE
+        draw_text_panel(screen, f"{idx}. {score}", font, x + 16, y + 40 + idx * 24, color=color)
+
+
+# Return the selected skin information
+# Skin lookup helper
+def get_skin_info(skin_index):
+    return SKINS[skin_index]
+
+
+# Load an image from disk and optionally scale it
+# Asset loading helper: loads images and optionally scales/converts
+def load_image(base_dir, filename, size=None, alpha=False):
+    try:
+        image = pygame.image.load(os.path.join(base_dir, filename))
+        if alpha:
+            image = image.convert_alpha()
+        else:
+            image = image.convert()
+        if size is not None:
+            image = pygame.transform.scale(image, size)
+        return image
+    except pygame.error:
+        return None
+
+
+# Draw a small text box used on the home screen and HUD
+# UI helper: render a small text label with optional background box
+def draw_text_panel(surface, text, font, x, y, color=WHITE, bg_color=None):
+    rendered = font.render(text, True, color)
+    rect = rendered.get_rect(topleft=(x, y))
+    if bg_color is not None:
+        box = rect.inflate(10, 8)
+        pygame.draw.rect(surface, bg_color, box)
+        pygame.draw.rect(surface, WHITE, box, 2)
+    surface.blit(rendered, rect)
+    return rect
+
+
+# Draw the main menu with difficulty, skins, mode, and mute button
+# UI: Home / Main Menu rendering
+# Renders title, difficulty options, skin previews, mode selection,
+# high score board and the mute button. Clickable cards are drawn here.
+def draw_home_screen(screen, home_image, font, big_font, selected_difficulty, selected_player_skin, selected_enemy_skin, selected_mode, skin_preview_images, high_scores):
+    if home_image is not None:
+        screen.blit(home_image, (0, 0))
+    else:
+        screen.fill(BLACK)
+
+    title_text = big_font.render("Greek Food Invaders", True, WHITE)
+    screen.blit(title_text, (WIDTH // 2 - title_text.get_width() // 2, 40))
+
+    panel = pygame.Rect(40, 80, WIDTH - 80, HEIGHT - 140)
+    pygame.draw.rect(screen, (20, 20, 20), panel)
+    pygame.draw.rect(screen, WHITE, panel, 2)
+    # Difficulty column (left)
+    diff_x = 80
+    diff_y = 120
+    draw_text_panel(screen, "Difficulty", font, diff_x, diff_y, color=YELLOW, bg_color=(40, 40, 40))
+    for idx, setting in enumerate(DIFFICULTY_SETTINGS):
+        color = YELLOW if idx == selected_difficulty else WHITE
+        label = f"{idx + 1}. {setting['name']}"
+        if idx == selected_difficulty:
+            label = f"> {label}"
+        draw_text_panel(screen, label, font, diff_x + 20, diff_y + 40 + idx * 48, color=color)
+
+    # Player and Enemy skin columns (center / right)
+    player_col_x = 360
+    enemy_col_x = 560
+    header_y = 120
+
+    draw_text_panel(screen, "Player Skin", font, player_col_x, header_y, color=YELLOW, bg_color=(40, 40, 40))
+    player_skin = get_skin_info(selected_player_skin)
+    draw_text_panel(screen, f"> {player_skin['name']}", font, player_col_x, header_y + 40, color=YELLOW)
+    # selected previews
+    for idx, preview_image in enumerate(skin_preview_images[selected_player_skin]):
+        if preview_image is not None:
+            preview_rect = preview_image.get_rect(center=(player_col_x + 70 + idx * 80, header_y + 110))
+            screen.blit(preview_image, preview_rect)
+
+    draw_text_panel(screen, "Enemy Skin", font, enemy_col_x, header_y, color=YELLOW, bg_color=(40, 40, 40))
+    enemy_skin = get_skin_info(selected_enemy_skin)
+    draw_text_panel(screen, f"> {enemy_skin['name']}", font, enemy_col_x, header_y + 40, color=YELLOW)
+    for idx, preview_image in enumerate(skin_preview_images[selected_enemy_skin]):
+        if preview_image is not None:
+            preview_rect = preview_image.get_rect(center=(enemy_col_x + 70 + idx * 80, header_y + 120))
+            screen.blit(preview_image, preview_rect)
+
+    # Show player skin choice as a single clickable card (kid only)
+    card_y = 300
+    for idx, skin in enumerate(SKINS[:1]):
+        player_card = pygame.Rect(360 + idx * 110, card_y, 100, 100)
+        pygame.draw.rect(screen, YELLOW if selected_player_skin == idx else (80, 80, 80), player_card)
+        pygame.draw.rect(screen, WHITE, player_card, 2)
+        label = font.render(skin['name'], True, WHITE)
+        screen.blit(label, (player_card.x + 8, player_card.y + 70))
+        # draw skin preview thumbnail if available
+        thumb = skin_preview_images[idx][0] if skin_preview_images[idx] and skin_preview_images[idx][0] is not None else None
+        if thumb is not None:
+            thumb_rect = thumb.get_rect(center=(player_card.x + 50, player_card.y + 42))
+            screen.blit(thumb, thumb_rect)
+
+    # Show enemy skin choices as clickable cards (granny-only)
+    for idx, skin in enumerate(SKINS[1:], start=1):
+        enemy_card = pygame.Rect(560 + (idx - 1) * 110, card_y, 100, 100)
+        pygame.draw.rect(screen, YELLOW if selected_enemy_skin == idx else (80, 80, 80), enemy_card)
+        pygame.draw.rect(screen, WHITE, enemy_card, 2)
+        label = font.render(skin['name'], True, WHITE)
+        screen.blit(label, (enemy_card.x + 8, enemy_card.y + 70))
+        thumb = skin_preview_images[idx][0] if skin_preview_images[idx] and skin_preview_images[idx][0] is not None else None
+        if thumb is not None:
+            thumb_rect = thumb.get_rect(center=(enemy_card.x + 50, enemy_card.y + 42))
+            screen.blit(thumb, thumb_rect)
+
+    # Mode and controls (left column)
+    mode = MODE_OPTIONS[selected_mode]
+    draw_text_panel(screen, "M: toggle mode", font, diff_x, diff_y + 220, color=WHITE)
+    draw_text_panel(screen, f"Mode: {mode['name']}", font, diff_x + 20, diff_y + 250, color=YELLOW)
+    draw_text_panel(screen, "Enter / Space: start", font, diff_x, diff_y + 285, color=WHITE)
+    draw_text_panel(screen, "Esc / Q: quit", font, diff_x, diff_y + 320, color=WHITE)
+
+    # High score board below skin cards
+    draw_high_score_board(screen, font, high_scores, 360, 420, width=240, height=120)
+
+    mute_button = pygame.Rect(WIDTH - 140, 20, 110, 40)
+    pygame.draw.rect(screen, RED if not pygame.mixer.get_busy() else YELLOW, mute_button)
+    pygame.draw.rect(screen, WHITE, mute_button, 2)
+    mute_font = pygame.font.SysFont(None, 24)
+    mute_label = mute_font.render("Mute Music", True, WHITE)
+    mute_rect = mute_label.get_rect(center=mute_button.center)
+    screen.blit(mute_label, mute_rect)
+
+
+# Draw the in-game HUD with score, level, difficulty, and ammo info
+# UI: In-game HUD
+# Shows score, level, difficulty and ammo/reloading status for players
+def draw_hud(screen, font, big_font, score, level, selected_difficulty, reload_enabled, reload_time, player_ammo, player_reloading, player2_ammo, player2_reloading):
+    score_text = font.render(f"Score: {score}", True, WHITE)
+    level_text = font.render(f"Level: {level}", True, WHITE)
+    difficulty_text = font.render(f"Difficulty: {DIFFICULTY_SETTINGS[selected_difficulty]['name']}", True, WHITE)
+    screen.blit(score_text, (10, 10))
+    screen.blit(level_text, (10, 40))
+    screen.blit(difficulty_text, (10, 70))
+
+    if reload_enabled:
+        ammo_text = font.render(f"P1 Ammo: {player_ammo if player_ammo > 0 else 0}/10", True, YELLOW)
+        screen.blit(ammo_text, (10, 100))
+        if player_reloading:
+            reload_text = font.render("P1 Reloading...", True, RED)
+            screen.blit(reload_text, (10, 130))
+
+        ammo_text_2 = font.render(f"P2 Ammo: {player2_ammo if player2_ammo > 0 else 0}/10", True, YELLOW)
+        screen.blit(ammo_text_2, (10, 160))
+        if player2_reloading:
+            reload_text_2 = font.render("P2 Reloading...", True, RED)
+            screen.blit(reload_text_2, (10, 190))
+
+
+# Draw the player's ship using the selected image or a simple rectangle fallback
+# Rendering: draw the player's ship using sprite or fallback shapes
+def draw_player(screen, player_x, player_y, current_player_image):
+    if current_player_image is not None:
+        player_rect = current_player_image.get_rect(center=(player_x, player_y))
+        screen.blit(current_player_image, player_rect)
+    else:
+        pygame.draw.rect(screen, GREEN, (player_x - 20, player_y, 40, 20))
+        pygame.draw.rect(screen, YELLOW, (player_x - 10, player_y - 15, 20, 20))
+
+
+# Create the list of enemies for the current level
+# Game: enemy creation logic
+def create_aliens(level, difficulty_index):
+    aliens = []
+    rows = 4
+    cols = 8
+    difficulty = DIFFICULTY_SETTINGS[difficulty_index]
+
+    for row in range(rows):
+        for col in range(cols):
+            x = 100 + col * 70
+            y = 80 + row * 60
+            hp = 1
+
+            # Some enemies have more health on higher levels
+            if level >= 2 and (row + col) % 3 == 0:
+                hp = 2
+
+            if difficulty["extra_hp"] > 0 and (row + col) % 2 == 0:
+                hp += difficulty["extra_hp"]
+
+            aliens.append([x, y, hp])
+
+    return aliens
+
+
+# ==============================
+# 3. Main game loop
+# ==============================
+
+def main():
+    # ----------------------------
+    # Initialization and resources
+    # - initialize pygame, create screen and clock
+    # - determine base directory for assets
+    # - load images, sounds and prepare sprite variants
+    # ----------------------------
+    pygame.init()
+    screen = pygame.display.set_mode((WIDTH, HEIGHT))
+    pygame.display.set_caption("Greek Food Invaders")
+    clock = pygame.time.Clock()
+
+    base_dir = os.path.dirname(__file__)
+
+    # --- Load background, UI and audio assets -------------------------------
+    # Load the background and home screen images
+    background_image = load_image(base_dir, "kouzina.jpg", (WIDTH, HEIGHT))
+    home_image = load_image(base_dir, "home.png", (WIDTH, HEIGHT))
+
+    # Load the background music
+    try:
+        pygame.mixer.init()
+        pygame.mixer.music.load(os.path.join(base_dir, "music.mp3"))
+        pygame.mixer.music.set_volume(0.2)
+        pygame.mixer.music.play(-1)
+    except pygame.error:
+        pass
+
+    # Load the bullet and enemy images (gameplay sprites)
+    bullet_image = load_image(base_dir, "pitogyro2.png", (24, 54), alpha=True)
+    enemy_bullet_image = load_image(base_dir, "fakes2.png", (44, 44), alpha=True)
+
+    # Load the enemy image using the granny/home assets
+    enemy_image = load_image(base_dir, "home.png", (50, 50), alpha=True)
+    if enemy_image is None:
+        enemy_image = load_image(base_dir, "granny.png", (50, 50), alpha=True)
+
+    # Load skin preview thumbnails and player images for each skin
+    skin_preview_images = []
+    skin_player_images = []
+    for skin in SKINS:
+        previews = [load_image(base_dir, name, (64, 64), alpha=True) for name in skin["preview_images"]]
+        player_image = load_image(base_dir, skin["player_image"], (80, 80), alpha=True)
+        skin_preview_images.append(previews)
+        skin_player_images.append(player_image)
+
+    font = pygame.font.SysFont(None, 36)
+    big_font = pygame.font.SysFont(None, 48)
+
+    # ----------------------------
+    # Game state and starting values
+    # ----------------------------
+    state = "home"
+    selected_difficulty = 0
+    selected_player_skin = 0
+    selected_enemy_skin = 1
+    selected_mode = 0
+
+    # Game variables
+    player_x = WIDTH // 2
+    player_y = HEIGHT - 60
+    player2_x = WIDTH // 2
+    player2_y = HEIGHT - 60
+    player_speed = DIFFICULTY_SETTINGS[selected_difficulty]["player_speed"]
+    bullets = []
+    player2_bullets = []
+    enemy_bullets = []
+    aliens = []
+    alien_direction = 1
+    alien_speed = 1
+    enemy_fire_interval = 60
+    enemy_bullet_speed = 6
+    score = 0
+    level = 1
+    game_over = False
+    lost = False
+    shoot_timer = 0
+    two_player_mode = False
+    reload_enabled = False
+    reload_time = 0
+    player_ammo = 10
+    player2_ammo = 10
+    player_reloading = False
+    player2_reloading = False
+    player_reload_timer = 0
+    player2_reload_timer = 0
+
+    music_muted = False
+    high_scores = load_high_scores()
+    score_recorded = False
+
+    # ----------------------------
+    # Main loop
+    # Event handling -> Game update -> Rendering
+    # ----------------------------
+    while True:
+        # Handle events (keyboard, mouse, quit)
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit()
+                sys.exit()
+
+            if event.type == pygame.MOUSEBUTTONDOWN:
+                x, y = event.pos
+                if state == "home" and WIDTH - 140 <= x <= WIDTH - 30 and 20 <= y <= 60:
+                    music_muted = not music_muted
+                    if music_muted:
+                        pygame.mixer.music.set_volume(0)
+                    else:
+                        pygame.mixer.music.set_volume(0.2)
+                elif state == "home":
+                    # Difficulty selections
+                    if 140 <= x <= 320 and 195 <= y <= 235:
+                        selected_difficulty = 0
+                    elif 140 <= x <= 320 and 235 <= y <= 275:
+                        selected_difficulty = 1
+                    elif 140 <= x <= 320 and 275 <= y <= 315:
+                        selected_difficulty = 2
+                    elif 140 <= x <= 320 and 315 <= y <= 355:
+                        selected_difficulty = 3
+                    else:
+                        # Only kid is selectable as the player skin
+                        px = 360
+                        if px <= x <= px + 100 and 300 <= y <= 400:
+                            selected_player_skin = 0
+                        # Check clicks on enemy skin cards (cards start at x=560, y=300, size 100x100)
+                        for idx in range(1, len(SKINS)):
+                            ex = 560 + (idx - 1) * 110
+                            if ex <= x <= ex + 100 and 300 <= y <= 400:
+                                selected_enemy_skin = idx
+                                break
+
+            if event.type == pygame.KEYDOWN:
+                if state == "home":
+                    if event.key in (pygame.K_ESCAPE, pygame.K_q):
+                        pygame.quit()
+                        sys.exit()
+                    if event.key == pygame.K_UP:
+                        selected_difficulty = (selected_difficulty - 1) % len(DIFFICULTY_SETTINGS)
+                    elif event.key == pygame.K_DOWN:
+                        selected_difficulty = (selected_difficulty + 1) % len(DIFFICULTY_SETTINGS)
+                    elif event.key == pygame.K_m:
+                        selected_mode = (selected_mode + 1) % len(MODE_OPTIONS)
+                    elif event.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4):
+                        selected_difficulty = event.key - pygame.K_1
+                    elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                        difficulty = DIFFICULTY_SETTINGS[selected_difficulty]
+                        player_speed = difficulty["player_speed"]
+                        bullets = []
+                        player2_bullets = []
+                        enemy_bullets = []
+                        aliens = create_aliens(level, selected_difficulty)
+                        player_x = WIDTH // 2
+                        player_y = HEIGHT - 60
+                        player2_x = WIDTH // 2
+                        player2_y = HEIGHT - 60
+                        alien_direction = 1
+                        alien_speed = 1 + level * 0.2 * difficulty["alien_speed"]
+                        enemy_fire_interval = max(20, int(difficulty["enemy_fire_interval"] - (level - 1) * 8))
+                        enemy_bullet_speed = int(difficulty["enemy_bullet_speed"] + level // 2)
+                        score = 0
+                        game_over = False
+                        lost = False
+                        shoot_timer = 0
+                        two_player_mode = MODE_OPTIONS[selected_mode]["two_player"]
+                        reload_enabled = selected_difficulty >= 2
+                        reload_time = 180 if DIFFICULTY_SETTINGS[selected_difficulty]["name"] == "Hard" else 300 if DIFFICULTY_SETTINGS[selected_difficulty]["name"] == "Hardcore" else 0
+                        player_ammo = 10
+                        player2_ammo = 10
+                        player_reloading = False
+                        player2_reloading = False
+                        player_reload_timer = 0
+                        player2_reload_timer = 0
+                        score_recorded = False
+                        state = "playing"
+                else:
+                    if event.key == pygame.K_SPACE and not game_over:
+                        if not reload_enabled or not player_reloading:
+                            if reload_enabled:
+                                if player_ammo > 0:
+                                    bullets.append([player_x, player_y - 20])
+                                    player_ammo -= 1
+                                    if player_ammo == 0:
+                                        player_reloading = True
+                                        player_reload_timer = reload_time
+                            else:
+                                bullets.append([player_x, player_y - 20])
+
+                    if event.key == pygame.K_l and not game_over and two_player_mode:
+                        if not reload_enabled or not player2_reloading:
+                            if reload_enabled:
+                                if player2_ammo > 0:
+                                    player2_bullets.append([player2_x, player2_y - 20])
+                                    player2_ammo -= 1
+                                    if player2_ammo == 0:
+                                        player2_reloading = True
+                                        player2_reload_timer = reload_time
+                            else:
+                                player2_bullets.append([player2_x, player2_y - 20])
+
+                    if event.key == pygame.K_RETURN and game_over:
+                        if lost:
+                            level = 1
+                            score = 0
+                        elif level < 5:
+                            level += 1
+
+                        difficulty = DIFFICULTY_SETTINGS[selected_difficulty]
+                        aliens = create_aliens(level, selected_difficulty)
+                        bullets = []
+                        player2_bullets = []
+                        enemy_bullets = []
+                        player_x = WIDTH // 2
+                        player_y = HEIGHT - 60
+                        player2_x = WIDTH // 2
+                        player2_y = HEIGHT - 60
+                        alien_direction = 1
+                        alien_speed = 1 + level * 0.2 * difficulty["alien_speed"]
+                        enemy_fire_interval = max(20, int(difficulty["enemy_fire_interval"] - (level - 1) * 8))
+                        enemy_bullet_speed = int(difficulty["enemy_bullet_speed"] + level // 2)
+                        game_over = False
+                        lost = False
+                        shoot_timer = 0
+                        reload_enabled = selected_difficulty >= 2
+                        reload_time = 180 if DIFFICULTY_SETTINGS[selected_difficulty]["name"] == "Hard" else 300 if DIFFICULTY_SETTINGS[selected_difficulty]["name"] == "Hardcore" else 0
+                        player_ammo = 10
+                        player2_ammo = 10
+                        player_reloading = False
+                        player2_reloading = False
+                        player_reload_timer = 0
+                        player2_reload_timer = 0
+                        score_recorded = False
+
+                    if event.key == pygame.K_ESCAPE:
+                        state = "home"
+                        game_over = False
+                        lost = False
+                        bullets = []
+                        player2_bullets = []
+                        enemy_bullets = []
+                        aliens = []
+                        score = 0
+                        level = 1
+
+        # Draw the home screen or the gameplay screen
+        if state == "home":
+            draw_home_screen(screen, home_image, font, big_font, selected_difficulty, selected_player_skin, selected_enemy_skin, selected_mode, skin_preview_images, high_scores)
+        else:
+            # Read keyboard input for movement and shooting
+            keys = pygame.key.get_pressed()
+            if not game_over:
+                if keys[pygame.K_a]:
+                    player_x -= player_speed
+                if keys[pygame.K_d]:
+                    player_x += player_speed
+                player_x = max(30, min(WIDTH - 30, player_x))
+
+                if two_player_mode:
+                    if keys[pygame.K_COMMA]:
+                        player2_x -= player_speed
+                    if keys[pygame.K_PERIOD]:
+                        player2_x += player_speed
+                    player2_x = max(30, min(WIDTH - 30, player2_x))
+
+                if reload_enabled:
+                    if player_reloading:
+                        player_reload_timer -= 1
+                        if player_reload_timer <= 0:
+                            player_reloading = False
+                            player_ammo = 10
+                    if player2_reloading:
+                        player2_reload_timer -= 1
+                        if player2_reload_timer <= 0:
+                            player2_reloading = False
+                            player2_ammo = 10
+
+                # Move player bullets upward
+                for bullet in bullets:
+                    bullet[1] -= 8
+                bullets = [bullet for bullet in bullets if bullet[1] > 0]
+
+                for bullet in player2_bullets:
+                    bullet[1] -= 8
+                player2_bullets = [bullet for bullet in player2_bullets if bullet[1] > 0]
+
+                # Enemy shooting timer
+                shoot_timer += 1
+                if shoot_timer >= enemy_fire_interval and aliens:
+                    shooter = random.choice(aliens)
+                    enemy_bullets.append([shooter[0], shooter[1] + 15])
+                    shoot_timer = 0
+
+                # Move enemy bullets downward
+                for bullet in enemy_bullets:
+                    bullet[1] += enemy_bullet_speed
+                enemy_bullets = [bullet for bullet in enemy_bullets if bullet[1] < HEIGHT + 20]
+
+                # Move enemies across the screen
+                for alien in aliens:
+                    alien[0] += alien_direction * alien_speed
+                if any(alien[0] > WIDTH - 40 or alien[0] < 20 for alien in aliens):
+                    alien_direction *= -1
+                    for alien in aliens:
+                        alien[1] += 20
+
+                # Check bullet hits on enemies
+                for bullet in bullets[:]:
+                    for alien in aliens[:]:
+                        if (
+                            bullet[0] > alien[0] - 20
+                            and bullet[0] < alien[0] + 20
+                            and bullet[1] > alien[1] - 20
+                            and bullet[1] < alien[1] + 20
+                        ):
+                            bullets.remove(bullet)
+                            alien[2] -= 1
+                            if alien[2] <= 0:
+                                aliens.remove(alien)
+                                score += 10
+                            break
+
+                for bullet in player2_bullets[:]:
+                    for alien in aliens[:]:
+                        if (
+                            bullet[0] > alien[0] - 20
+                            and bullet[0] < alien[0] + 20
+                            and bullet[1] > alien[1] - 20
+                            and bullet[1] < alien[1] + 20
+                        ):
+                            player2_bullets.remove(bullet)
+                            alien[2] -= 1
+                            if alien[2] <= 0:
+                                aliens.remove(alien)
+                                score += 10
+                            break
+
+                # Check if enemy bullets hit the player
+                for bullet in enemy_bullets[:]:
+                    if (
+                        bullet[0] > player_x - 25
+                        and bullet[0] < player_x + 25
+                        and bullet[1] > player_y - 25
+                        and bullet[1] < player_y + 25
+                    ):
+                        enemy_bullets.remove(bullet)
+                        lost = True
+                        game_over = True
+                        break
+
+                    if two_player_mode and (
+                        bullet[0] > player2_x - 25
+                        and bullet[0] < player2_x + 25
+                        and bullet[1] > player2_y - 25
+                        and bullet[1] < player2_y + 25
+                    ):
+                        enemy_bullets.remove(bullet)
+                        lost = True
+                        game_over = True
+                        break
+
+                # If enemies reach the player, the game ends
+                if any(alien[1] > player_y - 40 for alien in aliens):
+                    lost = True
+                    game_over = True
+
+                if two_player_mode and any(alien[1] > player2_y - 40 for alien in aliens):
+                    lost = True
+                    game_over = True
+
+                # If all enemies are gone, the level is cleared
+                if not aliens:
+                    game_over = True
+
+                if game_over and not score_recorded and score > 0:
+                    high_scores = update_high_scores(high_scores, score)
+                    score_recorded = True
+
+            # Draw the background
+            if background_image is not None:
+                screen.blit(background_image, (0, 0))
+            else:
+                screen.fill(BLACK)
+
+            # Draw the player using the selected player skin
+            current_player_image = skin_player_images[selected_player_skin]
+            # Use the selected enemy skin for enemies if available
+            current_enemy_image = skin_player_images[selected_enemy_skin] if skin_player_images[selected_enemy_skin] is not None else enemy_image
+            draw_player(screen, player_x, player_y, current_player_image)
+            if two_player_mode:
+                draw_player(screen, player2_x, player2_y, current_player_image)
+
+            # Draw player bullets
+            for bullet in bullets:
+                if bullet_image is not None:
+                    bullet_rect = bullet_image.get_rect(center=(bullet[0], bullet[1]))
+                    screen.blit(bullet_image, bullet_rect)
+                else:
+                    pygame.draw.rect(screen, RED, (bullet[0], bullet[1], 4, 12))
+
+            for bullet in player2_bullets:
+                if bullet_image is not None:
+                    bullet_rect = bullet_image.get_rect(center=(bullet[0], bullet[1]))
+                    screen.blit(bullet_image, bullet_rect)
+                else:
+                    pygame.draw.rect(screen, RED, (bullet[0], bullet[1], 4, 12))
+
+            # Draw enemy bullets
+            for bullet in enemy_bullets:
+                if enemy_bullet_image is not None:
+                    bullet_rect = enemy_bullet_image.get_rect(center=(bullet[0], bullet[1]))
+                    screen.blit(enemy_bullet_image, bullet_rect)
+                else:
+                    pygame.draw.rect(screen, YELLOW, (bullet[0], bullet[1], 6, 12))
+
+            # Draw enemies
+            for alien in aliens:
+                if current_enemy_image is not None:
+                    alien_rect = current_enemy_image.get_rect(center=(alien[0], alien[1]))
+                    screen.blit(current_enemy_image, alien_rect)
+                else:
+                    pygame.draw.rect(screen, BLUE, (alien[0] - 15, alien[1] - 15, 30, 30))
+
+            # Draw score and level text
+            draw_hud(screen, font, big_font, score, level, selected_difficulty, reload_enabled, reload_time, player_ammo, player_reloading, player2_ammo, player2_reloading)
+
+            # Show end messages
+            if game_over:
+                if not lost and not aliens:
+                    message = big_font.render(f"Level {level} complete! Press Enter", True, GREEN)
+                elif lost:
+                    message = big_font.render("You ate fakes", True, RED)
+                else:
+                    message = big_font.render("Game Over! Press Enter to play again", True, RED)
+                screen.blit(message, (WIDTH // 2 - 220, HEIGHT // 2 - 20))
+                help_text = font.render("Press Esc to return home", True, WHITE)
+                screen.blit(help_text, (WIDTH // 2 - 120, HEIGHT // 2 + 30))
+                draw_high_score_board(screen, font, high_scores, WIDTH // 2 - 120, HEIGHT // 2 + 70)
+
+        pygame.display.flip()
+        clock.tick(FPS)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--demo":
+        os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    main()
+
